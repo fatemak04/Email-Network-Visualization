@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network Visualization</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+        }
+        svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+            background-color: #fafafa;
+        }
+        .vertex-highlight { stroke-width: 3px; }
+        .edge { stroke: #cbbcbc; stroke-opacity: 0.6; } 
+        .vertexText { pointer-events: none; fill: #333; font-family: sans-serif; }
+        .dimmed { opacity: 0.1; }
+    </style>
+</head>
+<body>
+    <script>
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+
+        let svg = d3.select("body").append("svg")
+            .attr("width", width)
+            .attr("height", height)
+            .attr("viewBox", [-(width * 0.93) / 2, -(height * 0.94) / 2, width * 0.93, height * 0.94]);
+
+        d3.json("https://raw.githubusercontent.com/fatemak04/Dataset/refs/heads/main/Emails_Graph_kmeans.json").then(data => {
+            let degrees = {};
+            data.nodes.forEach((d, i) => degrees[i] = 0);
+            data.links.forEach(d => {
+                degrees[d.source]++;
+                degrees[d.target]++;
+            });
+
+            let colorScheme = d3.scaleOrdinal(d3.schemeCategory10.map(d => d3.color(d).darker(0.4).toString()));
+            let nodeSize = d3.scaleSqrt().range([3, 6]);
+
+            let dynamics = d3.forceSimulation(data.nodes)
+                .force("link", d3.forceLink(data.links).id(node => node.id).distance(200).strength(0.9))
+                .force("repel", d3.forceManyBody().strength(-800))
+                .force("position", d3.forceCenter())
+                .force("avoidOverlap", d3.forceCollide().radius(node => nodeSize(node.degree) + 20))
+                .force("horizontalPull", d3.forceX().strength(2.5))
+                .force("verticalPull", d3.forceY().strength(2.5));
+
+            data.nodes.forEach(function(d, i) {
+                d.x = Math.cos(i / data.nodes.length * 2 * Math.PI) * 250; 
+                d.y = Math.sin(i / data.nodes.length * 2 * Math.PI) * 250; 
+            });
+            dynamics.alpha(0.4).restart();
+
+            let edges = svg.append("g")
+                .attr("stroke", "#999")
+                .selectAll("line")
+                .data(data.links)
+                .enter().append("line")
+                .attr("class", "edge");
+
+            let nodes = svg.append("g")
+                .selectAll("circle")
+                .data(data.nodes)
+                .enter().append("circle")
+                .attr("class", "vertex")
+                .attr("r", node => nodeSize(node.degree))
+                .attr("fill", node => colorScheme(node.cluster_label))
+                .call(interaction(dynamics))
+                .on("mouseenter", highlightOn)
+                .on("mouseleave", highlightOff);
+
+            let textSize = d3.scaleSqrt().domain(d3.extent(data.nodes, node => node.degree)).range([6, 12]);
+
+            let texts = svg.append("g")
+                .selectAll("text")
+                .data(data.nodes)
+                .enter().append("text")
+                .attr("class", "vertexText")
+                .attr("text-anchor", "middle")
+                .text(node => node.id)
+                .attr("font-size", node => textSize(node.degree) + 'px');
+
+            dynamics.on("tick", () => {
+                edges.attr("x1", link => link.source.x)
+                     .attr("y1", link => link.source.y)
+                     .attr("x2", link => link.target.x)
+                     .attr("y2", link => link.target.y);
+
+                nodes.attr("cx", node => node.x)
+                     .attr("cy", node => node.y);
+
+                texts.attr("x", text => text.x)
+                     .attr("y", text => text.y);
+            });
+
+            function interaction(dynamics) {
+                function start(event) {
+                    if (!event.active) dynamics.alphaTarget(0.3).restart();
+                    event.subject.fx = event.x;
+                    event.subject.fy = event.y;
+                }
+
+                function drag(event) {
+                    event.subject.fx = event.x;
+                    event.subject.fy = event.y;
+                }
+
+                function end(event) {
+                    if (!event.active) dynamics.alphaTarget(0);
+                    event.subject.fx = null;
+                    event.subject.fy = null;
+                }
+
+                return d3.drag()
+                    .on("start", start)
+                    .on("drag", drag)
+                    .on("end", end);
+            }
+
+            function highlightOn(event, node) {
+                let cluster = node.cluster_label;
+                nodes.classed("dimmed", n => n.cluster_label !== cluster);
+                nodes.filter(n => n.cluster_label === cluster).classed("vertex-highlight", true);
+                texts.classed("dimmed", n => n.cluster_label !== cluster);
+            }
+
+            function highlightOff() {
+                nodes.classed("dimmed", false).classed("vertex-highlight", false);
+                texts.classed("dimmed", false);
+            }
+
+            let magnify = d3.zoom()
+                .scaleExtent([0.5, 9])
+                .on("zoom", function ({transform}) {
+                    svg.attr("transform", transform);
+                });
+
+            svg.call(magnify);
+        });
+    </script>
+</body>
+</html>
